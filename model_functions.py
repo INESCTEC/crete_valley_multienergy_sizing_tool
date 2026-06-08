@@ -1,0 +1,602 @@
+
+from SizingObj import *
+from MES_Conf import *
+from EVs_module import *
+from Demand_response import *
+from Storage import *
+import pyomo.environ as pyo
+import csv
+import os
+import warnings
+from tabulate import tabulate
+
+
+
+
+
+
+def OptimiseMultiEnergySystem(outputs_folder,  CS_name, loads, converters, generators, storage_devices, fuels, rep_days, system_connections, int_rate, co2_par, obj_func, EVs):
+    model = pyo.ConcreteModel()
+    carriers_set = set(system_connections.keys())
+    # Add carriers from converters
+    for c in converters:
+        carriers_set.add(c.source)
+        output = c.output
+        if isinstance(output, list):
+            carriers_set.update(output)
+        else:
+            carriers_set.add(output)
+    # Add carriers from generators
+    for g in generators:
+        output = g.output
+        if isinstance(output, list):
+            carriers_set.update(output)
+        else:
+            carriers_set.add(output)
+    # Add from loads
+    for l in loads:
+        if l.flexible == 'TL':
+            carriers_set.add(l.heat_carrier)
+            carriers_set.add(l.cool_carrier)
+        else:
+            carriers_set.add(l.load_type)
+    # Add carriers from storage devices
+    for sd in storage_devices:
+        carriers_set.add(sd.in_carrier)
+    for sd in storage_devices:
+        carriers_set.add(sd.out_carrier)
+    for f in fuels:
+        carriers_set.add(f.type)
+
+    carriers_list = list(carriers_set)
+    model.K = pyo.Set(initialize=carriers_list)
+
+
+    ## System Configuration // decision variables & limits ,converters constraints & efficiencies, profiles- production & demand
+    (model, weight_day, buy_price, sell_price, gen_prof, demand_profiles,
+     carrier_g, max_cap_g, inv_cost_g, inv_cost_g_cap, maint_cost_g,
+     carrier_f,fuels_cost,fuels_CO2_em,fuel_renew,
+     max_cap_c, inv_cost_c, inv_cost_c_cap, maint_cost_c,
+     input_c, output_c, eff_c) = (
+        MESConfiguration(model, loads, converters, generators, fuels, rep_days, system_connections, int_rate))
+
+    # storage module
+    (model, inv_cost_sd, inv_cost_sd_cap, maint_cost_sd, input_sd, output_sd) = (
+        Add_Storage(model, storage_devices, int_rate, rep_days))
+
+    # EV module
+    (model,  EVsCNC, EVs_SC_V2G, ev_cnc_p_ch, cnc_SoC_prof, ev_dict) = Add_EVs(model, EVs, rep_days)
+
+    # DR Module
+    model, th_heat_by_carrier, th_cool_by_carrier = Demand_response(model, loads, rep_days)
+
+
+
+    model = Add_local_asset_limits(
+        model, loads, generators, converters, storage_devices,
+        carrier_g, output_c, output_sd, input_sd    )
+
+    ## Energy balances
+    def energy_balance_rule(m, k, d, t):
+        # Generators
+        generation = sum(
+            m.RenewableGen[g, d, t] for g in m.G_all if carrier_g[g] == k
+        )
+
+        fuelin = sum(m.FuelUse[f, d, t] for f in m.F if carrier_f[f] == k)
+
+        #convertors injection and consumption
+        conversion = sum(m.ConvDispatch[c, k, d, t] for c in m.C_all)
+        conversion_cons = sum(
+            m.CInput[c, d, t] for c in m.C_all if input_c[c] == k
+        )
+
+        # Storage injection and consumption
+        storage_inj= sum(
+            m.SD_inj[sd, d, t] for sd in m.SD_all if output_sd[sd] == k
+        )
+        storage_cons = sum(
+            m.SD_cons[sd, d, t] for sd in m.SD_all if input_sd[sd] == k
+        )
+
+        # EVs charging/discharging
+
+        EV_cons = sum( m.P_EV_ch[ev, d, t] for ev in m.EV if ev_dict[ev].carrier==k) + sum( ev_cnc_p_ch[ev.id][d][t] for ev in EVsCNC if ev.carrier==k)
+        EV_inj = sum(m.P_EV_dch[ev, d, t] for ev in m.EV if ev_dict[ev].carrier==k)
+
+
+
+
+        # Networks imports & exports
+        if k in m.N:
+            imports = m.Import[k, d, t]
+            exports = m.Export[k, d, t]
+        else:
+            imports = 0
+            exports = 0
+
+        fixed_demand = sum(
+            demand_profiles[k][l][d][t]
+            for l in m.L_fixed_k[k]
+        )
+
+        shiftable_demand = sum(
+            m.P_SL[l, d, t]
+            for l in m.L_shift_k[k]
+        )
+
+        thermal_heat_demand = sum(
+            m.P_heat[l, d, t] for l in m.L_th_heat_k[k]
+        )
+
+        thermal_cool_demand = sum(
+            m.P_cool[l, d, t] for l in m.L_th_cool_k[k]
+        )
+
+        flexible_demand = shiftable_demand + thermal_heat_demand + thermal_cool_demand
+
+        return generation + fuelin + conversion + storage_inj + imports + EV_inj - exports - conversion_cons - storage_cons -EV_cons == fixed_demand +flexible_demand
+
+    model.EnergyBalance = pyo.Constraint(
+        model.K, model.D, model.T, rule=energy_balance_rule)
+
+
+
+    ### Objective ###
+    AddObj(model, inv_cost_g,inv_cost_c,inv_cost_sd, inv_cost_g_cap, inv_cost_c_cap, inv_cost_sd_cap, maint_cost_g, maint_cost_c, maint_cost_sd,
+                   weight_day, buy_price, sell_price, co2_par, obj_func, carrier_g, carrier_f, fuels_cost, fuels_CO2_em, fuel_renew, rep_days, generators, converters, storage_devices)
+
+    tech_g = {g.id: g.technology for g in generators}
+    tech_c = {c.id: c.technology for c in converters}
+    tech_sd = {sd.id: sd.technology for sd in storage_devices}
+    fuel_type = {f.id: f.type for f in fuels}
+
+    ### Solve ###
+    solver = pyo.SolverFactory('highs')
+    results = solver.solve(model, load_solutions=False)
+
+    tc = results.solver.termination_condition
+    st = results.solver.status
+    has_solution = len(results.solution) > 0
+
+    print(f"status = {st}")
+    print(f"termination = {tc}")
+    print(f"has solution = {has_solution}")
+
+    if has_solution:
+        model.solutions.load_from(results)
+        print_results_to_file(outputs_folder,CS_name,  model, generators, converters, storage_devices, loads,
+                              inv_cost_g, inv_cost_c, inv_cost_sd, inv_cost_g_cap, inv_cost_c_cap, inv_cost_sd_cap,
+                              maint_cost_g, maint_cost_c, maint_cost_sd, weight_day, buy_price, sell_price, co2_par,
+                              carrier_g,
+                              fuels_cost, fuels_CO2_em, fuel_renew, fuel_type,
+                              tech_g, tech_c, tech_sd,
+                              EVs, EVsCNC, ev_cnc_p_ch, cnc_SoC_prof, rep_days)
+    else:
+        print(f"Not optimal. termination = {results.solver.termination_condition}")
+        print(f"Verify user constraints, network connections, and asset input/output carriers.")
+    return model
+
+
+
+
+
+def print_results_to_file(outputs_folder,CS_name, m, generators, converters, storage_devices,loads,
+                          inv_cost_g, inv_cost_c,inv_cost_sd, inv_cost_g_cap, inv_cost_c_cap,inv_cost_sd_cap,
+                          maint_cost_g, maint_cost_c, maint_cost_sd,weight_day, buy_price, sell_price, co2_par, carrier_g,
+                          fuels_cost, fuels_CO2_em, fuel_renew, fuel_type,
+                          tech_g, tech_c, tech_sd, EVs,  EVsCNC, ev_cnc_p_ch, cnc_SoC_prof, rep_days):
+    folder_path = outputs_folder
+
+    generators_in_sys = [g for g in generators if g.in_sys == 1]
+    converters_in_sys = [c for c in converters if c.in_sys == 1]
+    sd_in_sys = [sd for sd in storage_devices if sd.in_sys == 1]
+
+    # Check if folder exists
+    if not os.path.isdir(folder_path):
+        warnings.warn(f"Output folder '{folder_path}' does not exist. File will be saved in current directory.")
+        filename = CS_name + "_results.csv"
+    else:
+        filename = os.path.join(folder_path, CS_name + "_results.csv")
+
+    # Create CSV file
+    with open(filename, mode='w', newline='', encoding='utf-8') as csvfile:
+        writer = csv.writer(csvfile)
+
+        print("Solver converged to an optimal solution.")
+        print("Objective Value: ", pyo.value(m.Obj))
+
+        writer.writerow(["Solver converged to an optimal solution."])
+        writer.writerow(["Objective Value", pyo.value(m.Obj)])
+        writer.writerow([])
+
+
+        ### SYSTEM COSTS ###
+        investment = sum(inv_cost_g[g] * pyo.value(m.CapG[g]) for g in m.G_candidate) + \
+                     sum(inv_cost_c[c] * pyo.value(m.CapC[c]) for c in m.C_candidate) + \
+                     sum(inv_cost_sd[sd] * pyo.value(m.CapSD[sd]) for sd in m.SD_candidate)
+
+        investment_annual = sum(inv_cost_g_cap[g] * pyo.value(m.CapG[g]) for g in m.G_candidate) + \
+                            sum(inv_cost_c_cap[c] * pyo.value(m.CapC[c]) for c in m.C_candidate) + \
+                            sum(inv_cost_sd_cap[sd] * pyo.value(m.CapSD[sd]) for sd in m.SD_candidate)
+
+        maintenance = sum(maint_cost_g[g] * pyo.value(m.CapG[g]) for g in m.G_candidate) + \
+                      sum(maint_cost_c[c] * pyo.value(m.CapC[c]) for c in m.C_candidate) + \
+                      sum(maint_cost_sd[sd] * pyo.value(m.CapSD[sd]) for sd in m.SD_candidate)+ \
+                        sum(maint_cost_g[g.id] * g.max_inst  for g in generators_in_sys ) + \
+                        sum(maint_cost_c[c.id] * c.max_inst for c in converters_in_sys) + \
+                        sum(maint_cost_sd[sd.id] * sd.max_cap for sd in sd_in_sys)
+
+        energy_cost = sum(
+            weight_day[d] * 365 *
+            sum(buy_price[k][d][t] * pyo.value(m.Import[k, d, t]*rep_days.dT) for t in m.T)
+            for k in m.K for d in m.D if k in m.N
+        ) + sum(
+            weight_day[d] * 365 *
+            sum(pyo.value(m.FuelUse[f, d, t])*rep_days.dT * fuels_cost[f] for t in m.T)
+            for f in m.F for d in m.D
+        )
+
+        energy_rem = sum(
+            weight_day[d] * 365 *
+            sum(sell_price[k][d][t] * pyo.value(m.Export[k, d, t]*rep_days.dT) for t in m.T )
+            for k in m.K for d in m.D if k in m.N
+        )
+
+        co2_net_em = (sum(
+            weight_day[d] * 365 *
+            sum(co2_par.emissions_rate[k] * pyo.value(m.Import[k, d, t])*rep_days.dT for t in m.T)
+            for k in m.K for d in m.D if k in m.N and k in co2_par.emissions_rate
+        ) + sum(
+            weight_day[d] * 365 *
+            sum(co2_par.emissions_profile[k][d][t] * pyo.value(m.Import[k, d, t])*rep_days.dT for t in m.T)
+            for k in m.K for d in m.D if k in m.N and k in co2_par.emissions_profile
+        ))
+
+        co2_prod_fuels = sum(
+            weight_day[d] * 365 *
+            sum( fuels_CO2_em[f] * pyo.value(m.FuelUse[f, d, t])*rep_days.dT for t in m.T )
+            for f in m.F for d in m.D
+            )
+
+        co2_em = co2_net_em + co2_prod_fuels
+        co2_cost = co2_em * co2_par.cost
+
+        Imports = sum(
+            weight_day[d] * 365 *
+            sum(pyo.value(m.Import[k, d, t])*rep_days.dT for t in m.T )
+            for k in m.K for d in m.D if k in m.N
+        )
+
+        En_fuels_not_renew = sum(
+            weight_day[d] * 365 * sum(pyo.value(m.FuelUse[f, d, t])*rep_days.dT for t in m.T)
+            for f in m.F for d in m.D
+            if fuel_renew[f] == 0
+        )
+
+        Renew_prod = sum(
+            weight_day[d] * 365 *
+            sum(pyo.value(m.RenewableGen[g, d, t]) * rep_days.dT for g in m.G_all for t in m.T)
+            for d in m.D
+        ) + sum(
+            weight_day[d] * 365 *
+            sum(pyo.value(m.FuelUse[f, d, t]) * rep_days.dT for t in m.T)
+            for f in m.F for d in m.D
+            if fuel_renew[f] == 1
+        )
+
+        renew_int = Renew_prod / (Renew_prod + Imports + En_fuels_not_renew)
+
+
+        headers = ["Investment cost (€)", "Annualized Investment cost (€)", "Maintenance cost (€)", "Energy cost (€)",
+                   'Energy remuneration (€)', 'CO2 Emissions (kg)', 'CO2 cost (€)', 'Renewable integration (%)']
+
+        data = [
+            [investment, investment_annual, maintenance, energy_cost, energy_rem, co2_em, co2_cost, renew_int * 100]]
+        print(tabulate(data, headers=headers, tablefmt="grid"))
+
+        writer.writerow(["SYSTEM COSTS"])
+        writer.writerow(headers)
+        writer.writerows(data)
+        writer.writerow([])
+
+        # Network import/export
+        headers = ['Network']
+        costs = ['Energy Cost (€)']
+        net_import = ['Energy import (MWh)']
+        net_exp = ['Energy Export (MWh)']
+        net_rem = ['Energy remuneration (€)']
+
+        for k in m.K:
+            if k in m.N:
+                net_i = sum(
+                    weight_day[d] * 365 *
+                    sum(pyo.value(m.Import[k, d, t]) *rep_days.dT for t in m.T)
+                    for d in m.D
+                )
+
+                exp = sum(
+                    weight_day[d] * 365 *
+                    sum(pyo.value(m.Export[k, d, t]) *rep_days.dT for t in m.T)
+                    for d in m.D
+                )
+
+                cost_k = sum(
+                    weight_day[d] * 365 *
+                    sum(buy_price[k][d][t] * pyo.value(m.Import[k, d, t])*rep_days.dT for t in m.T)
+                    for d in m.D
+                )
+
+                rem = sum(
+                    weight_day[d] * 365 *
+                    sum(sell_price[k][d][t] * pyo.value(m.Export[k, d, t]) * rep_days.dT for t in m.T)
+                    for d in m.D
+                )
+
+                headers.append(str(k))
+                net_import.append(f"{net_i:.2f}")
+                costs.append(f"{cost_k:.2f}")
+                net_exp.append(f"{exp:.2f}")
+                net_rem.append(f"{rem:.2f}")
+
+        network_table = [headers, net_import, costs, net_exp, net_rem]
+
+        print("\nNetwork Results")
+        # Compute column widths
+        col_widths = [max(len(row[i]) for row in network_table) for i in range(len(headers))]
+
+        # Print aligned table
+        for row in network_table:
+            print(" | ".join(row[i].ljust(col_widths[i]) for i in range(len(row))))
+
+
+
+        writer.writerow(["NETWORK RESULTS"])
+        for row in network_table:
+            writer.writerow(row)
+        writer.writerow([])
+
+        ### ASSETS  ###
+
+        print("Assets in initial system")
+        headers_assets = ["Type", "ID", 'Technology', 'Capacity (MW)', "Maintenance cost (€/year)"]
+        data_assets = []
+
+        for g in generators_in_sys:
+            data_assets.append(['Generator', g.id, tech_g[g.id],
+                                pyo.value(g.max_inst),
+                                g.max_inst * maint_cost_g[g.id]])
+
+        for c in converters_in_sys:
+            data_assets.append(['Converter', c.id, tech_c[c.id],
+                                c.max_inst,
+                                c.max_inst * maint_cost_c[c.id]])
+
+        for sd in sd_in_sys:
+            data_assets.append(['Storage (MWh)', sd.id, tech_sd[sd.id],
+                                sd.max_cap,
+                                sd.max_cap * maint_cost_sd[sd.id]])
+        print(tabulate(data_assets, headers=headers_assets, tablefmt="grid"))
+
+        writer.writerow(["Assets in initial system"])
+        writer.writerow(headers_assets)
+        writer.writerows(data_assets)
+        writer.writerow([])
+
+
+        print("Assets to be Installed")
+        headers_assets = ["Type", "ID", 'Technology', 'Ins. Capacity (MW)', "Investment cost (€)",
+                   "Annualized Investment cost (€)", "Maintenance cost (€/year)"]
+        data_assets = []
+        for g in m.G_candidate:
+            data_assets.append(['Generator', g, tech_g[g],
+                         pyo.value(m.CapG[g]),
+                         pyo.value(m.CapG[g]) * inv_cost_g[g],
+                         pyo.value(m.CapG[g]) * inv_cost_g_cap[g],
+                         pyo.value(m.CapG[g]) * maint_cost_g[g]])
+
+        for c in m.C_candidate:
+            data_assets.append(['Converter', c, tech_c[c],
+                         pyo.value(m.CapC[c]),
+                         pyo.value(m.CapC[c]) * inv_cost_c[c],
+                         pyo.value(m.CapC[c]) * inv_cost_c_cap[c],
+                         pyo.value(m.CapC[c]) * maint_cost_c[c]])
+
+        for sd in m.SD_candidate:
+            data_assets.append(['Storage (MWh)', sd, tech_sd[sd],
+                         pyo.value(m.CapSD[sd]),
+                         pyo.value(m.CapSD[sd]) * inv_cost_sd[sd],
+                         pyo.value(m.CapSD[sd]) * inv_cost_sd_cap[sd],
+                         pyo.value(m.CapSD[sd]) * maint_cost_sd[sd]])
+
+        print(tabulate(data_assets, headers=headers_assets, tablefmt="grid"))
+
+        writer.writerow(["Assets to be Installed"])
+        writer.writerow(headers_assets)
+        writer.writerows(data_assets)
+        writer.writerow([])
+
+        ### FUELS  ###
+        print("Fuels' use")
+        headers_fuels = ["ID", "Type (carrier) ", "Energy (MWh)", "Cost (€)"]
+        data_fuels = []
+        for f in m.F:
+            cons_fuel = sum(weight_day[d] * 365 * sum(pyo.value(m.FuelUse[f, d, t])*rep_days.dT for t in m.T)
+                            for d in m.D)
+            data_fuels.append([f, fuel_type[f], cons_fuel, cons_fuel * fuels_cost[f]])
+        print(tabulate(data_fuels, headers=headers_fuels, tablefmt="grid"))
+
+        writer.writerow(["FUELS"])
+        writer.writerow(headers_fuels)
+        writer.writerows(data_fuels)
+
+        ### EV CHARGING ###
+        print("EV Charging Profiles (kW)")
+
+        headers_ev = ["EV", "Day"] + [f"t{t+1}" for t in m.T]
+        data_ev_ch = []
+
+        for ev in m.EV:
+            for d in m.D:
+                row = [ev, d]
+                for t in m.T:
+                    row.append(pyo.value(m.P_EV_ch[ev, d, t])*1000)         #MW to kW
+                data_ev_ch.append(row)
+
+        for ev in EVsCNC:
+            for d in m.D:
+                row = [ev.id, d]
+                for t in m.T:
+                    row.append(pyo.value(ev_cnc_p_ch[ev.id][d][t])*1000)         #MW to kW
+                data_ev_ch.append(row)
+
+        print(tabulate(data_ev_ch, headers=headers_ev, tablefmt="grid"))
+
+        # Write to file
+        writer.writerow([])
+        writer.writerow(["EV CHARGING (kW)"])
+        writer.writerow(headers_ev)
+        writer.writerows(data_ev_ch)
+
+        ### EV DISCHARGING ###
+        print("EV Discharging Profiles (kW)")
+
+        data_ev_dch = []
+        ev_dict = {ev.id: ev for ev in EVs}
+
+        for ev in m.EV:
+            if ev_dict[ev].op_mode == "V2G":
+                for d in m.D:
+                    row = [ev, d]
+                    for t in m.T:
+                        row.append(pyo.value(m.P_EV_dch[ev, d, t])*1000)         #MW to kW
+                    data_ev_dch.append(row)
+
+
+        print(tabulate(data_ev_dch, headers=headers_ev, tablefmt="grid"))
+
+        # Write to file
+        writer.writerow([])
+        writer.writerow(["EV DISCHARGING (kW)"])
+        writer.writerow(headers_ev)
+        writer.writerows(data_ev_dch)
+
+        ### EV SoC ###
+        print("EV SoC Profiles (%)")
+
+        data_ev_soc = []
+
+        for ev in m.EV:
+            ev_obj = ev_dict[ev]
+            for d in m.D:
+                row = [ev, d]
+                for t in m.T:
+                    row.append(pyo.value(m.SOC_EV[ev, d, t])*100/(ev_obj.bat_cap * ev_obj.number))
+                data_ev_soc.append(row)
+
+        for ev in EVsCNC:
+            for d in m.D:
+                row = [ev.id, d]
+                for t in m.T:
+                    row.append(pyo.value(cnc_SoC_prof[ev.id][d][t])*100/ (ev.bat_cap * ev.number))
+                data_ev_soc.append(row)
+
+        print(tabulate(data_ev_soc, headers=headers_ev, tablefmt="grid"))
+
+        # Write to file
+        writer.writerow([])
+        writer.writerow(["EV SoC (%)"])
+        writer.writerow(headers_ev)
+        writer.writerows(data_ev_soc)
+
+        print("Shiftable Loads Profiles (MW)")
+
+        headers_sl = ["Load", "Day"] + [f"t{t+1}" for t in m.T]
+        data_sl = []
+
+        for l in loads:
+            if l.flexible == 'SL':
+                for d in m.D:
+                    # Initial profile
+                    row_ini = [l.id, d] + [l.ini_demand_profiles[d][t] for t in m.T]
+                    data_sl.append(["INI_" + str(x) if i == 0 else x for i, x in enumerate(row_ini)])
+                    # Final shifted profile from model
+                    row_shift = [l.id, d] + [pyo.value(m.P_SL[l.id, d, t]) for t in m.T]
+                    data_sl.append(["SHIFT_" + str(x) if i == 0 else x for i, x in enumerate(row_shift)])
+
+        print(tabulate(data_sl, headers=headers_sl, tablefmt="grid"))
+
+        # Write to file
+        writer.writerow([])
+        writer.writerow(["SHIFTABLE LOADS PROFILES (MW)"])
+        writer.writerow(headers_sl)
+        writer.writerows(data_sl)
+
+        print ("Thermal loads temperatures")
+
+        headers_temp = ["Temperature", "Day"] + [f"t{t+1}" for t in m.T]
+        data_temp = []
+
+        for l in loads:
+            if l.flexible == 'TL':
+                for d in m.D:
+                    # Temp Out profile
+                    T_out= [l.id, d] + [l.temp_out[d][t] for t in m.T]
+                    data_temp.append(["Temp. Out_" + str(x) if i == 0 else x for i, x in enumerate(T_out)])
+                    # Final shifted profile from model
+                    T_in = [l.id, d] + [pyo.value(m.Temp_in[l.id, d, t]) for t in m.T]
+                    data_temp.append(["Temp. In_" + str(x) if i == 0 else x for i, x in enumerate(T_in)])
+
+        print(tabulate(data_temp, headers=headers_temp, tablefmt="grid"))
+
+        # Write to file
+        writer.writerow([])
+        writer.writerow(["THERMAL LOADS TEMPERATURES (ºC)"])
+        writer.writerow(headers_temp)
+        writer.writerows(data_temp)
+
+        print("Thermal Loads Profiles (MW) - Heat")
+
+        headers_tl = ["Load", "Day"] + [f"t{t + 1}" for t in m.T]
+        data_tl = []
+
+        for l in loads:
+            if l.flexible == 'TL':
+                for d in m.D:
+                    row = [l.id, d]
+                    for t in m.T:
+                        row.append(pyo.value(m.P_heat[l.id,d,t]))
+                    data_tl.append(row)
+
+        print(tabulate(data_tl, headers=headers_tl, tablefmt="grid"))
+
+        # Write to file
+        writer.writerow([])
+        writer.writerow(["THERMAL LOADS PROFILES (MW) - HEAT"])
+        writer.writerow(headers_tl)
+        writer.writerows(data_tl)
+
+        print("Thermal Loads Profiles (MW) - Cool")
+
+        headers_tl = ["Load", "Day"] + [f"t{t + 1}" for t in m.T]
+        data_tl = []
+        for l in loads:
+            if l.flexible == 'TL':
+                for d in m.D:
+                    row = [l.id, d]
+                    for t in m.T:
+                        row.append(pyo.value(m.P_cool[l.id,d,t]))
+                    data_tl.append(row)
+
+        print(tabulate(data_tl, headers=headers_tl, tablefmt="grid"))
+
+        # Write to file
+        writer.writerow([])
+        writer.writerow(["THERMAL LOADS PROFILES (MW) - COOL"])
+        writer.writerow(headers_tl)
+        writer.writerows(data_tl)
+
+    print(f"\nResults exported to: {filename}")
+
+
+

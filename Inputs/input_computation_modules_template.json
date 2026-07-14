@@ -1,0 +1,45 @@
+{
+  "case": {
+    "interest_rate_percent": null,
+    "periods_per_day": null,
+    "number_of_representative_days": null,
+    "objective": null,
+    "constraints": {
+      "max_investment_cost_eur": null,
+      "max_maintenance_cost_eur": null,
+      "max_co2_emissions_kg": null,
+      "max_co2_emissions_cost_eur": null,
+      "min_renewable_integration_percent": null
+    },
+    "representative_day_weights_percent": []
+  },
+  "system_connections": {},
+  "fuels": {},
+  "co2": {
+    "cost_eur_per_kg": null,
+    "network_emissions_kg_per_mwh": {}
+  },
+  "loads": {},
+  "ev_fleets": {},
+  "generation_assets": {},
+  "energy_converters": {},
+  "storage_assets": {},
+  "representative_days": [
+    {
+      "id": null,
+      "index": null,
+      "representativeness_percent": null,
+      "profiles": {
+        "generation_percent_installed_power": {},
+        "network_co2_emissions_kg_per_mwh": {},
+        "tariffs_eur_per_mwh": {},
+        "non_controllable_loads_mw": {},
+        "controllable_loads_initial_profile_mw": {},
+        "shiftable_loads": {},
+        "thermal_load_parameters": {},
+        "ev_availability_percent_connected": {},
+        "ev_use_percent": {}
+      }
+    }
+  ]
+}

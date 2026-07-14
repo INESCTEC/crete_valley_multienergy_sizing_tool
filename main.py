@@ -1,4 +1,4 @@
-from read_inputs import *
+from read_inputs_from_json import *
 from model_functions import *
 
 

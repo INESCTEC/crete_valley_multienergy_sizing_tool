@@ -270,6 +270,30 @@ The exported results file includes the following sections:
     - Day
     - Cooling demand used to keep thermal comfort
 
+## Detailed post-processing
+
+The repository also includes a detailed post-processing utility:
+
+```bash
+python analyze_results_detailed.py --results Outputs/test_results.csv --case Inputs
+```
+
+This script:
+
+- parses the exported results CSV into structured tables
+- computes annual weighted summaries from the representative days
+- reconstructs hourly generation profiles from the case definition and installed capacities
+- exports summary CSV files for annual, daily, and hourly analysis
+- generates bar, line, and heat map charts when `matplotlib` is installed
+
+Default outputs are written to:
+
+```text
+Outputs/detailed_analysis/
+```
+
+If `matplotlib` is not available, the script still writes the parsed tables and analysis CSVs, but skips the PNG charts.
+
 ## Dependencies
 
 The current `requirements.txt` includes:

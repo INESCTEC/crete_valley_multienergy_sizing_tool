@@ -1,0 +1,23 @@
+Results file: Outputs\test_results.csv
+Case file: Inputs\CaseData_MoiresCase.csv
+Objective value: 569691.8766
+Plots generated: no (matplotlib not installed)
+
+Generated summary files:
+- annual_ev_charging_mwh.csv
+- annual_ev_discharging_mwh.csv
+- annual_generation_by_generator.csv
+- annual_input_loads.csv
+- ev_charging_hourly.csv
+- ev_discharging_hourly.csv
+- ev_soc_hourly.csv
+- fuel_use.csv
+- hourly_generation_profiles.csv
+- hourly_input_load_profiles.csv
+- network_energy_balance.csv
+- network_results_long.csv
+- shiftable_loads_hourly.csv
+- system_costs.csv
+- thermal_cool_hourly.csv
+- thermal_heat_hourly.csv
+- thermal_temperatures_hourly.csv

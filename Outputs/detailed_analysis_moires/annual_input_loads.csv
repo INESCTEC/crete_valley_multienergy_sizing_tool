@@ -1,0 +1,5 @@
+load,load_type,profile_kind,annual_energy_mwh
+LOAD001,electric,fixed,7.03286
+LOAD002,electric,fixed,1.6628690000000002
+LOAD003,heat,fixed,9.955704
+LOAD011,hydrogen,initial_flexible,2.05716

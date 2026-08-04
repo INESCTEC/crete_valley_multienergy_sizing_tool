@@ -1,4 +1,5 @@
 highspy
+matplotlib
 numpy
 pandas
 ply

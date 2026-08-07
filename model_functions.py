@@ -187,6 +187,27 @@ def print_results_to_file(outputs_folder,CS_name, m, generators, converters, sto
                           fuels_cost, fuels_CO2_em, fuel_renew, fuel_type,
                           tech_g, tech_c, tech_sd, EVs,  EVsCNC, ev_cnc_p_ch, cnc_SoC_prof, rep_days):
     folder_path = outputs_folder
+    zero_tol = 1e-6
+
+    def clean_output_value(value):
+        return 0 if abs(value) < zero_tol else value
+
+    def write_hourly_section(section_name, headers, rows):
+        print(section_name)
+        print(tabulate(rows, headers=headers, tablefmt="grid"))
+        writer.writerow([])
+        writer.writerow([section_name])
+        writer.writerow(headers)
+        writer.writerows(rows)
+
+    converter_input = {c.id: c.source for c in converters}
+    converter_outputs = {
+        c.id: c.output if isinstance(c.output, list) else [c.output]
+        for c in converters
+    }
+    storage_input = {sd.id: sd.in_carrier for sd in storage_devices}
+    storage_output = {sd.id: sd.out_carrier for sd in storage_devices}
+    fuel_carrier = fuel_type
 
     generators_in_sys = [g for g in generators if g.in_sys == 1]
     converters_in_sys = [c for c in converters if c.in_sys == 1]
@@ -565,7 +586,7 @@ def print_results_to_file(outputs_folder,CS_name, m, generators, converters, sto
                 for d in m.D:
                     row = [l.id, d]
                     for t in m.T:
-                        row.append(pyo.value(m.P_heat[l.id,d,t]))
+                        row.append(clean_output_value(pyo.value(m.P_heat[l.id,d,t])))
                     data_tl.append(row)
 
         print(tabulate(data_tl, headers=headers_tl, tablefmt="grid"))
@@ -585,7 +606,7 @@ def print_results_to_file(outputs_folder,CS_name, m, generators, converters, sto
                 for d in m.D:
                     row = [l.id, d]
                     for t in m.T:
-                        row.append(pyo.value(m.P_cool[l.id,d,t]))
+                        row.append(clean_output_value(pyo.value(m.P_cool[l.id,d,t])))
                     data_tl.append(row)
 
         print(tabulate(data_tl, headers=headers_tl, tablefmt="grid"))
@@ -595,6 +616,61 @@ def print_results_to_file(outputs_folder,CS_name, m, generators, converters, sto
         writer.writerow(["THERMAL LOADS PROFILES (MW) - COOL"])
         writer.writerow(headers_tl)
         writer.writerows(data_tl)
+
+        headers_net = ["Network", "Day"] + [f"t{t + 1}" for t in m.T]
+        network_import_rows = []
+        network_export_rows = []
+        for k in m.N:
+            for d in m.D:
+                import_row = [k, d] + [clean_output_value(pyo.value(m.Import[k, d, t])) for t in m.T]
+                export_row = [k, d] + [clean_output_value(pyo.value(m.Export[k, d, t])) for t in m.T]
+                network_import_rows.append(import_row)
+                network_export_rows.append(export_row)
+        write_hourly_section("NETWORK IMPORTS HOURLY (MW)", headers_net, network_import_rows)
+        write_hourly_section("NETWORK EXPORTS HOURLY (MW)", headers_net, network_export_rows)
+
+        headers_conv = ["Converter", "Carrier", "Day"] + [f"t{t + 1}" for t in m.T]
+        converter_input_rows = []
+        converter_output_rows = []
+        converter_total_output_rows = []
+        for c in m.C_all:
+            for d in m.D:
+                input_row = [c, converter_input[c], d] + [clean_output_value(pyo.value(m.CInput[c, d, t])) for t in m.T]
+                converter_input_rows.append(input_row)
+                total_output_row = [c, "total", d]
+                for t in m.T:
+                    total_output_row.append(
+                        clean_output_value(
+                            sum(pyo.value(m.ConvDispatch[c, k, d, t]) for k in converter_outputs[c])
+                        )
+                    )
+                converter_total_output_rows.append(total_output_row)
+                for k in converter_outputs[c]:
+                    output_row = [c, k, d] + [clean_output_value(pyo.value(m.ConvDispatch[c, k, d, t])) for t in m.T]
+                    converter_output_rows.append(output_row)
+        write_hourly_section("CONVERTER INPUTS HOURLY (MW)", headers_conv, converter_input_rows)
+        write_hourly_section("CONVERTER OUTPUTS HOURLY (MW)", headers_conv, converter_output_rows)
+        write_hourly_section("CONVERTER TOTAL OUTPUTS HOURLY (MW)", headers_conv, converter_total_output_rows)
+
+        headers_sd = ["Storage", "Carrier", "Day"] + [f"t{t + 1}" for t in m.T]
+        storage_charge_rows = []
+        storage_discharge_rows = []
+        for sd in m.SD_all:
+            for d in m.D:
+                charge_row = [sd, storage_input[sd], d] + [clean_output_value(pyo.value(m.SD_cons[sd, d, t])) for t in m.T]
+                discharge_row = [sd, storage_output[sd], d] + [clean_output_value(pyo.value(m.SD_inj[sd, d, t])) for t in m.T]
+                storage_charge_rows.append(charge_row)
+                storage_discharge_rows.append(discharge_row)
+        write_hourly_section("STORAGE CHARGING HOURLY (MW)", headers_sd, storage_charge_rows)
+        write_hourly_section("STORAGE DISCHARGING HOURLY (MW)", headers_sd, storage_discharge_rows)
+
+        headers_fuel_hourly = ["Fuel", "Carrier", "Day"] + [f"t{t + 1}" for t in m.T]
+        fuel_rows = []
+        for f in m.F:
+            for d in m.D:
+                fuel_row = [f, fuel_carrier[f], d] + [clean_output_value(pyo.value(m.FuelUse[f, d, t])) for t in m.T]
+                fuel_rows.append(fuel_row)
+        write_hourly_section("FUEL USE HOURLY (MW)", headers_fuel_hourly, fuel_rows)
 
     print(f"\nResults exported to: {filename}")
 

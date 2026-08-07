@@ -177,6 +177,12 @@ def ReadCaseData(path_like):
         load_type = str(load_data["type"]).strip().lower()
         R = load_data.get("thermal_resistance_c_per_kw")
         C = load_data.get("thermal_capacitance_kwh_per_c")
+        number_of_buildings = int(load_data.get("number_of_buildings", 1))
+        if number_of_buildings <= 0:
+            raise ValueError(
+                f"Load '{load_id}' has invalid number_of_buildings={number_of_buildings}. "
+                "Expected a positive integer."
+            )
 
         if flexible == "TL":
             if R is None or C is None:
@@ -200,10 +206,11 @@ def ReadCaseData(path_like):
                 connection_point,
                 "thermal",
                 flexible,
-                float(R) * 1000,
-                float(C) / 1000,
+                (float(R) * 1000) / number_of_buildings,
+                (float(C) / 1000) * number_of_buildings,
                 heat_carrier=heat_candidates[0],
                 cool_carrier=cool_candidates[0],
+                number_of_buildings=number_of_buildings,
             )
         else:
             parsed_types = [x.strip().lower() for x in load_type.split("and") if x.strip()]
@@ -214,6 +221,10 @@ def ReadCaseData(path_like):
             if R is not None or C is not None:
                 warnings.warn(
                     f"Thermal resistance and capacitance apply only to thermal loads and will be ignored for {load_id}."
+                )
+            if number_of_buildings != 1:
+                warnings.warn(
+                    f"number_of_buildings only applies to thermal loads and will be ignored for {load_id}."
                 )
             load = Load(load_id, connection_point, parsed_types[0] if parsed_types else load_type, flexible)
 

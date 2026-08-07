@@ -8,3 +8,13 @@ venv/
 
 # Python cache
 __pycache__/
+
+# Output files
+Outputs/test_results.csv
+Outputs - Analysis/
+
+# Input files
+Inputs/CaseData_MoiresCase.csv
+Inputs/RepDay1_MoiresCase.csv
+Inputs/RepDay2_MoiresCase.csv
+Inputs/input_computation_modules.json

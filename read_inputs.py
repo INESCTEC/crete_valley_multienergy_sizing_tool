@@ -70,7 +70,7 @@ class Storage:
         self.local=local
 
 class Load:
-    def __init__(self, id, connection_point, load_type, flexible ,  R = None , C=None, heat_carrier=None, cool_carrier=None):
+    def __init__(self, id, connection_point, load_type, flexible ,  R = None , C=None, heat_carrier=None, cool_carrier=None, number_of_buildings=1):
         self.id = id
         self.connection_point = connection_point
         self.load_type = load_type
@@ -87,6 +87,7 @@ class Load:
         # only for controllable thermal loads
         self.heat_carrier = heat_carrier
         self.cool_carrier = cool_carrier
+        self.number_of_buildings = number_of_buildings
 
 
 

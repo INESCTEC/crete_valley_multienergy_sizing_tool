@@ -1,0 +1,9 @@
+Network,carrier,value
+Energy import (MWh),hydrogen,0.0
+Energy Cost (€),hydrogen,0.0
+Energy Export (MWh),hydrogen,210.31
+Energy remuneration (€),hydrogen,14721.66
+Energy import (MWh),electric,2955.07
+Energy Cost (€),electric,427010.16
+Energy Export (MWh),electric,6831.71
+Energy remuneration (€),electric,361034.04

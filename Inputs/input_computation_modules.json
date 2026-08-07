@@ -24,11 +24,7 @@
     "hydrogen": {
       "consumption_tariff_id": "H2T001",
       "injection_remuneration_id": "H2R001"
-    },
-    "heat": {
-      "consumption_tariff_id": "HTT001",
-      "injection_remuneration_id": "HTR001"
-    }
+    } 
   },
   "fuels": {
     "H2F001": {
@@ -70,7 +66,7 @@
       "control_type": "fixed"
     },
     "LOAD003": {
-      "type": "heat",
+      "type": "electric",
       "connection_point": "CP_BLD",
       "thermal_resistance_c_per_kw": null,
       "thermal_capacitance_kwh_per_c": null,
@@ -86,9 +82,10 @@
     "LOAD012": {
       "type": "heat and cool",
       "connection_point": "CP_BLD",
-      "thermal_resistance_c_per_kw": 0.08,
-      "thermal_capacitance_kwh_per_c": 2500,
-      "control_type": "thermal"
+      "thermal_resistance_c_per_kw": 4,
+      "thermal_capacitance_kwh_per_c": 5,
+      "control_type": "thermal",
+      "number_of_buildings": 60
     }
   },
   "ev_fleets": {
@@ -428,58 +425,6 @@
             70,
             70,
             70
-          ],
-          "HTT001": [
-            95,
-            95,
-            95,
-            95,
-            95,
-            95,
-            100,
-            105,
-            110,
-            115,
-            115,
-            110,
-            105,
-            105,
-            110,
-            115,
-            120,
-            120,
-            115,
-            110,
-            105,
-            100,
-            95,
-            95
-          ],
-          "HTR001": [
-            0,
-            0,
-            0,
-            0,
-            0,
-            0,
-            0,
-            0,
-            0,
-            0,
-            0,
-            0,
-            0,
-            0,
-            0,
-            0,
-            0,
-            0,
-            0,
-            0,
-            0,
-            0,
-            0,
-            0
           ]
         },
         "non_controllable_loads_mw": {
@@ -955,58 +900,6 @@
             70,
             70,
             70
-          ],
-          "HTT001": [
-            90,
-            90,
-            90,
-            90,
-            90,
-            90,
-            92,
-            95,
-            100,
-            105,
-            105,
-            102,
-            100,
-            100,
-            102,
-            105,
-            110,
-            112,
-            110,
-            105,
-            100,
-            95,
-            92,
-            90
-          ],
-          "HTR001": [
-            0,
-            0,
-            0,
-            0,
-            0,
-            0,
-            0,
-            0,
-            0,
-            0,
-            0,
-            0,
-            0,
-            0,
-            0,
-            0,
-            0,
-            0,
-            0,
-            0,
-            0,
-            0,
-            0,
-            0
           ]
         },
         "non_controllable_loads_mw": {

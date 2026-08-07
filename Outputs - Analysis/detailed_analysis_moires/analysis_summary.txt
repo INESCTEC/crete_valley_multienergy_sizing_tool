@@ -1,0 +1,37 @@
+Results file: Outputs\test_results.csv
+Case file: Inputs\CaseData_MoiresCase.csv
+Objective value: 583741.8060
+Plots generated: yes
+
+Generated summary files:
+- annual_ev_charging_mwh.csv
+- annual_ev_discharging_mwh.csv
+- annual_generation_by_generator.csv
+- annual_input_loads.csv
+- ev_charging_hourly.csv
+- ev_discharging_hourly.csv
+- ev_soc_hourly.csv
+- fuel_use.csv
+- hourly_generation_profiles.csv
+- hourly_input_load_profiles.csv
+- network_energy_balance.csv
+- network_results_long.csv
+- shiftable_loads_hourly.csv
+- system_costs.csv
+- thermal_cool_hourly.csv
+- thermal_heat_hourly.csv
+- thermal_temperatures_hourly.csv
+
+Generated charts:
+- annual_generation_by_generator.png
+- annual_loads_by_load.png
+- daily_generation_lines.png
+- daily_total_load_lines.png
+- ev_charging_heatmap.png
+- ev_discharging_heatmap.png
+- network_energy_balance.png
+- shiftable_loads_day_0.png
+- shiftable_loads_day_1.png
+- system_cost_breakdown.png
+- thermal_temperatures_day_0.png
+- thermal_temperatures_day_1.png

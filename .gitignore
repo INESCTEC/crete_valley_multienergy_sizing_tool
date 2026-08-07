@@ -11,7 +11,7 @@ __pycache__/
 
 # Output files
 Outputs/test_results.csv
-Output - Analysis/
+Outputs - Analysis/
 
 # Input files
 Inputs/CaseData_MoiresCase.csv
